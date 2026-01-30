@@ -1,0 +1,577 @@
+---
+title: 'Demografische Entwicklung in München: Schülerzahlen und Bevölkerung'
+author: "Misic Georgije"
+date: "2025-07-09"
+output:
+  html_document: default
+  pdf_document: default
+editor_options:
+  markdown:
+    wrap: 72
+---
+
+```{r setup, include=FALSE}
+# Setzen der knitr-Optionen
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+options(repos = c(CRAN = "https://cloud.r-project.org"))
+# Installiere und lade Pakete nur, wenn nicht vorhanden, um Reproduzierbarkeit zu gewährleisten
+if (!requireNamespace("tidyverse", quietly = TRUE)) {
+  install.packages("tidyverse")
+}
+library(tidyverse)
+if (!requireNamespace("readr", quietly = TRUE)) {
+  install.packages("readr")
+}
+library(readr)     # Zum Einlesen von CSVs
+if (!requireNamespace("ggplot2", quietly = TRUE)) {
+  install.packages("ggplot2")
+}
+library(ggplot2)   # Für Visualisierungen
+if (!requireNamespace("scales", quietly = TRUE)) {
+  install.packages("scales")
+}
+library(scales)    # Für bessere Achsenbeschriftungen
+if (!requireNamespace("zoo", quietly = TRUE)) {
+  install.packages("zoo")
+}
+library(zoo)
+if (!requireNamespace("Kendall", quietly = TRUE)) {
+  install.packages("Kendall")
+}
+library(Kendall)
+if (!requireNamespace("glue", quietly = TRUE)) {
+  install.packages("glue")
+}
+library(glue)
+if (!requireNamespace("plotly", quietly = TRUE)) {
+  install.packages("plotly")
+}
+library(plotly)
+if (!requireNamespace("broom", quietly = TRUE)) {
+  install.packages("broom")
+}
+library(broom)
+theme_set(theme_minimal(base_size = 12))
+```
+
+### 1. Einleitung & Hypothese
+Die demografische Entwicklung ist ein entscheidender Faktor für die
+Planung und Verteilung von Ressourcen, insbesondere im Bildungsbereich.
+Für die bayerischen Kommunalwahlen im Frühjahr 2026 ist das Wachstum der
+Schülerzahlen im Verhältnis zur Gesamtbevölkerung in München ein
+hochrelevantes Thema.
+
+**Arbeitshypothese**:\
+Die Schülerzahlen in München wachsen langsamer als die
+Gesamtbevölkerung, was zu einem kontinuierlichen Rückgang der
+Schülerquote (Schüler pro 1.000 Einwohner) führt. Diese Analyse
+untersucht, inwiefern sich dieser Trend in den letzten Jahren
+manifestiert hat und welche Implikationen dies für die Bildungsplanung
+und Infrastrukturentwicklung in der Stadt hat.
+
+### 2. Datenbeschaffung & -aufbereitung
+Für unsere Analyse wurden folgende Datensätze herangezogen:
+
+-   **Schülerzahlen**: Mehrere CSV-Dateien (`Schuler_20_21.csv`,
+    `Schuler_21_22.csv`, `Schuler_22_23.csv`, `Schuler_23_24.csv`,
+    `Schuler_24_25.csv`) vom Open Data Portal des Freistaates Bayern.
+-   **Bevölkerungszahlen**: Eine CSV-Datei (`bevoelkerung_ab_1900.csv`)
+    mit Bevölkerungsdaten ab 1900.
+Diese Datensätze ermöglichen einen direkten Vergleich der Entwicklungen.
+
+#### 2.1 Schülerdaten: Vereinheitlichung & Aggregation
+Die einzelnen Schülerdaten-Dateien werden eingelesen, ihre Spaltennamen
+für eine bessere Handhabung vereinheitlicht und das entsprechende
+Schuljahr hinzugefügt. Anschließend fassen wir sie zu einem
+Gesamtdatensatz zusammen und aggregieren die Gesamtschülerzahl pro Jahr.
+Die Variablen "anzahl_staedtischer_schueler" und
+"anzahl_staatlicher_schueler" sind metrisch (Anzahl). "schuljahr" ist
+kategorial (Bezeichnung einer Periode), während jahr als metrische
+Variable für Zeitreihenanalysen dient. Fehlende Werte (NA) werden bei
+der Summenbildung ignoriert.
+
+```{r data_preparation}
+dateien <- c("Schuler_20_21.csv",
+             "Schuler_21_22.csv",
+             "Schuler_22_23.csv",
+             "Schuler_23_24.csv",
+             "Schuler_24_25.csv")
+liste_schueler <- lapply(dateien, read_csv)
+
+for(i in seq_along(liste_schueler)) {
+  names(liste_schueler[[i]]) <- tolower(names(liste_schueler[[i]]))
+  liste_schueler[[i]] <- liste_schueler[[i]] %>%
+    mutate(schuljahr = str_extract(dateien[i], "\\d{2}_\\d{2}"))
+}
+
+schueler_gesamt <- bind_rows(liste_schueler) %>%
+  mutate(jahr = 2000 + as.numeric(str_sub(schuljahr, 1, 2)))
+
+schueler_jahr <- schueler_gesamt %>%
+  group_by(jahr) %>%
+  summarise(
+    schueler_gesamt = sum(anzahl_staedtischer_schueler, na.rm = TRUE) +
+                      sum(anzahl_staatlicher_schueler, na.rm = TRUE)
+  ) %>%
+  arrange(jahr)
+```
+#### 2.2 Bevölkerungsdaten & Kombination
+Der Datensatz zur Gesamtbevölkerung wird für die relevanten Jahre (ab
+2020) gefiltert und mit den aggregierten Schülerzahlen zusammengeführt.
+Die zentrale Kennzahl "Schüler pro 1.000 Einwohner" wird berechnet.
+DieVariable "einwohner_Insgesamt" (umbenannt zu einwohner) wird als
+metrische Variable kodiert. Die neu berechnete Variable
+"schueler_pro_1000" ist eine zentrale Kennzahl für diese Analyse.
+
+```{r}
+bevoelkerung <- read_csv("bevoelkerung_ab_1900.csv") %>%
+  filter(jahr >= 2020) %>%
+  select(jahr, einwohner_Insgesamt) %>%
+  rename(einwohner = einwohner_Insgesamt) %>%
+  filter(!is.na(einwohner)) # Fehlende Werte ausschließen
+
+vergleich <- bevoelkerung %>%
+  inner_join(schueler_jahr, by = "jahr") %>%
+  mutate(schueler_pro_1000 = schueler_gesamt / einwohner * 1000)
+print(vergleich)
+```
+### 3. Überblick Datensatz & Erste Visualisierungen
+Eine erste numerische und strukturelle Übersicht sowie grundlegende
+Visualisierungen der aufbereiteten Daten. summary() gibt einen schnellen
+Überblick über statistische Kennzahlen, während glimpse() die Struktur
+und Datentypen der Variablen zeigt.
+
+#### 3.1 Numerische & Strukturelle Zusammenfassung
+```{r}
+summary(bevoelkerung)
+glimpse(bevoelkerung)
+summary(schueler_jahr)
+glimpse(schueler_jahr)
+summary(vergleich)
+glimpse(vergleich)
+```
+## Schüler\*innen je 1.000 Einwohner im Zeitverlauf
+
+**Beschreibung:**\
+Diese Grafik zeigt die Entwicklung der Schülerquote (Anzahl der
+Schüler\*innen pro 1.000 Einwohner) über die Jahre. Der Verlauf
+wirddurch eine Trendlinie visualisiert, während die Punkte die
+tatsächlichen Daten repräsentieren.
+
+**Interpretation:**\
+Diese Visualisierung überprüft direkt die Hypothese, dass die
+Schülerzahlen langsamer wachsen als die Gesamtbevölkerung. Ein abwärts
+gerichteter Trend deutet darauf hin, dass die Schülerquote im Laufe der
+Zeit sinkt – also die Schülerzahl im Verhältnis zur Bevölkerung
+abnimmt.\
+Ein solcher Trend stützt die Hypothese.
+
+```{r}
+ggplot(vergleich, aes(x = jahr, y = schueler_pro_1000)) +
+  geom_line(color = "darkgreen", linewidth = 1.2) + # linewidth statt size
+  geom_point(size = 3) +
+  labs(
+    title = "Schüler*innen je 1.000 Einwohner in München",
+    subtitle = "Entwicklung der Schülerquote (2020-2024)",
+    x = "Jahr",
+    y = "Anzahl pro 1.000 Einwohner"
+  )
+```
+## Indexierter Vergleich: Schülerzahlen vs. Bevölkerung (2020 = 100)
+
+**Beschreibung:**\
+Diese Darstellung zeigt die indexierte Entwicklung von Schülerzahlen und
+Gesamtbevölkerung. Beide Zeitreihen sind auf einen Wert von 100 im Jahr
+2020 normiert, sodass Unterschiede im Wachstumsverlauf leicht erkennbar
+sind.
+
+**Interpretation:**\
+Die Hypothese geht davon aus, dass die Schülerzahlen langsamer wachsen
+als die Bevölkerung. Wenn die indexierte Linie der Schülerzahlen unter
+der der Bevölkerung liegt, weist dies auf ein schwächeres Wachstum
+hin.Eine steilere Kurve der Bevölkerung deutet auf einen Rückgang der
+Schülerquote hin und stützt somit die Hypothese.
+
+```{r}
+vergleich_index <- vergleich %>%
+  mutate(
+    index_einwohner = einwohner / einwohner[1] * 100,
+    index_schueler = schueler_gesamt / schueler_gesamt[1] * 100
+  ) %>%
+  select(jahr, index_einwohner, index_schueler) %>%
+  pivot_longer(-jahr, names_to = "gruppe", values_to = "index")
+
+ggplot(vergleich_index, aes(x = jahr, y = index, color = gruppe)) +
+  geom_line(linewidth = 1.2) +
+  geom_point(size = 3) +
+  labs(
+    title = "Indexierter Vergleich: Schülerzahlen vs. Bevölkerung (2020 = 100)",
+    x = "Jahr", y = "Index (2020 = 100)", color = ""
+  ) +
+  scale_color_manual(values = c("index_einwohner" = "darkblue", "index_schueler" = "darkorange"),
+                     labels = c("Bevölkerung", "Schülerzahlen"))
+```
+## Regression: Schülerzahl im Verhältnis zur Bevölkerung
+
+**Beschreibung:**\
+Diese Visualisierung zeigt das Ergebnis einer linearen Regression, bei
+der die Schülerzahl auf die Einwohnerzahl modelliert wird. Die
+dargestellten **Residuen** (Abweichungen der tatsächlichen Schülerzahlen
+vom erwarteten Wert laut Modell) geben Aufschluss darüber, ob in
+bestimmten Jahren mehr oder weniger Schüler vorhanden waren, als anhand
+der Bevölkerungsentwicklung zu erwarten gewesen wäre.
+
+**Interpretation:**\
+In diesem verbesserten Diagramm sind die Abweichungen (Residuen)
+farblich hervorgehoben. Ein grüner Balken signalisiert, dass in dem Jahr
+mehr Schüler vorhanden waren als laut Modell (auf Basis der Bevölkerung)
+zu erwarten wäre. Rote Balken deuten auf eine Unterdeckung hin. Mehrere
+Jahre mit negativen Residuen stützen die Hypothese, dass die
+Schülerentwicklung hinter dem Bevölkerungswachstum zurückbleibt.
+
+```{r}
+# Regression & Residuen berechnen
+modell <- lm(schueler_gesamt ~ einwohner, data = vergleich)
+vergleich$residuen <- resid(modell)
+
+vergleich <- vergleich %>%
+  mutate(res_typ = ifelse(residuen >= 0, "positiv", "negativ"))
+
+ggplot(vergleich, aes(x = factor(jahr), y = residuen, fill = res_typ)) +
+  geom_col(width = 0.6, show.legend = FALSE) +
+  geom_text(aes(label = round(residuen, 0)), 
+            vjust = ifelse(vergleich$residuen >= 0, -0.5, 1.2), 
+            size = 3.5) +
+  scale_fill_manual(values = c("positiv" = "forestgreen", "negativ" = "firebrick")) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "black") +
+  labs(
+    title = "Residuenanalyse: Schülerzahl im Verhältnis zur Bevölkerung",
+    subtitle = "Positive Residuen = mehr Schüler als erwartet; Negative = weniger",
+    x = "Jahr",
+    y = "Residuum (Schülerzahl - Modellwert)",
+    caption = "Quelle: Eigene Berechnung auf Basis eines linearen Modells"
+  ) +
+  theme_minimal(base_size = 12)
+```
+## Lineare Regression: Schülerzahl vs. Bevölkerung
+**Beschreibung:**\
+Diese Grafik zeigt die lineare Regression zwischen der Gesamtbevölkerung
+und den Schülerzahlen. Ziel ist es, den Zusammenhang zwischen beiden
+Variablen zu quantifizieren.
+
+**Interpretation:**\
+Ein negativer Steigungskoeffizient spricht dafür, dass mit wachsender
+Bevölkerung die Schülerzahlen relativ zurückgehen. Eine schwache oder
+nicht signifikante positive Steigung würde gegen die Hypothese
+sprechen. Die Regressionsgerade dient somit als Indikator für das
+Verhältnis zwischen Schüler- und Bevölkerungswachstum.
+
+```{r}
+model <- lm(schueler_gesamt ~ einwohner, data = vergleich)
+summary(model)
+
+ggplot(vergleich, aes(x = einwohner, y = schueler_gesamt)) +
+  geom_point(color = "steelblue", size = 3) +
+  geom_smooth(method = "lm", se = TRUE, color = "red", linetype = "dashed") +
+  labs(
+    title = "Lineare Regression: Schülerzahl vs. Bevölkerung",
+    subtitle = "Zusammenhang zwischen Gesamtbevölkerung und Schülerzahl",
+    x = "Einwohner",
+    y = "Schüler*innen gesamt"
+  ) +
+  scale_x_continuous(labels = scales::comma) +
+  scale_y_continuous(labels = scales::comma)
+tidy(model)
+```
+## Pearson-Korrelation: Schülerzahlen und Bevölkerung
+
+**Beschreibung:**\
+Die Pearson-Korrelation misst den linearen Zusammenhang zwischen
+Schülerzahlen und Gesamtbevölkerung. Der Wert liegt zwischen –1 (perfekt
+negativ) und +1 (perfekt positiv).
+
+**Interpretation:**\
+Ein hoher positiver Wert weist auf einen starken Zusammenhang hin –
+beide Variablen steigen gemeinsam. Ein Wert nahe 0 zeigt, dass es keinen
+klaren linearen Zusammenhang gibt. Eine niedrige Korrelation stützt die
+Hypothese, dass die Schülerzahlen unabhängig oder schwächer im Vergleich
+zur Bevölkerung wachsen.
+```{r}
+korrelation <- cor(vergleich$einwohner, vergleich$schueler_gesamt, method = "pearson")
+print(glue::glue("Die Pearson-Korrelation beträgt: {round(korrelation, 3)}"))
+```
+## Fazit zur Hypothese und den Visualisierungen
+**Zusammenfassung:**\
+Die durchgeführten Visualisierungen und statistischen Analysen stützen
+die Hypothese, dass die Schülerzahlen in München seit 2020 langsamer
+wachsen als die Gesamtbevölkerung.
+
+-   **Trendanalyse und Schülerquote:** Der Rückgang der Schüler\*innen
+    je 1.000 Einwohner über die Jahre zeigt deutlich, dass die
+    Bevölkerung schneller wächst als die Schülerzahl.
+-   **Residuen der Regression:** Die negativen Residuen in mehreren
+    Jahren verdeutlichen, dass die tatsächliche Schülerzahl hinter dem
+    durch die Bevölkerungsentwicklung erwarteten Wert zurückbleibt. Dies
+    unterstreicht die ungleiche Entwicklung zwischen Schülerzahl und
+    Bevölkerung.
+-   **Lineare Regression:** Die Analyse zeigt keine überproportionale
+    Zunahme der Schülerzahlen in Relation zur Bevölkerung.
+-   **Pearson-Korrelation:** Der lineare Zusammenhang zwischen
+    Schülerzahl und Bevölkerung ist eher schwach, was ebenfalls auf
+    unterschiedlich starke Wachstumsraten hinweist.
+
+**Fazit:**\
+Die Ergebnisse untermauern die Hypothese, dass die Schülerzahlen nicht
+im gleichen Maße wie die Gesamtbevölkerung zunehmen. Für die kommunale
+Schulentwicklungsplanung und Ressourcenverteilung ergibt sich daraus ein
+Handlungsbedarf: Die wachsende Gesamtbevölkerung bedeutet nicht
+automatisch einen proportionalen Anstieg der Schülerzahlen. Eine
+differenzierte Analyse und bedarfsgerechte Planung sind erforderlich.
+
+## 4. Ausreißeranalyse & Anonymisierung
+
+### 4.1 Ausreißeranalyse
+
+**Datengrundlage:**\
+Der Datensatz umfasst aggregierte Zeitreihen zu Schülerzahlen und Bevölkerung von 2020–2025. Ausreißer sind aufgrund der Aggregation und offiziellen Quellen unwahrscheinlich.
+
+**Problematische Ausreißer:**\
+Extreme Werte können Analysen verfälschen, z.B.:
+- Beeinflussung von Regressionskoeffizienten
+- Verletzung von Modellannahmen
+- Fehldeutungen in Trends
+
+**Ursachen:**\
+- Messfehler, exogene Effekte (Migration, Pandemie), Datenaggregation
+
+**Erkennung:**\
+- Visuelle Prüfung: Auffällige Änderungen in Diagrammen
+- Kontextualisierung: Prüfung mit externen Ereignissen
+- Sensitivitätsanalyse: Modelle ohne Ausreißer
+- Gleitende Durchschnitte: Glättung von Schwankungen
+
+**Ergebnis:**\
+Keine signifikanten Ausreißer im Datensatz.
+
+### 4.2 Anonymisierung
+
+**Datenschutz:**\
+Verwendete Datensätze sind aggregiert, ohne personenbezogene Daten. Keine Identifikation einzelner Personen möglich.
+
+**Risiken bei hypothetischen Fällen:**\
+Bei kleinen Fallzahlen könnten detaillierte Daten (z.B. Schüler pro Klasse) Rückschlüsse auf Einzelpersonen erlauben.
+
+**Gegenmaßnahmen:**\
+- Aggregation auf höherer Ebene (z.B. Stadtviertel)
+- Kategorisierung (z.B. „1–10 Schüler“)
+- Differential Privacy: Hinzufügen von Rauschen
+
+**Fazit:**\
+Keine Anonymisierungsmaßnahmen nötig, aber zukünftige Datennutzung sollte Re-Identifizierbarkeit vermeiden.
+
+### 5. Info-Grafiken & Kernaussagen
+Dieser Abschnitt präsentiert die zentralen Ergebnisse der Analyse durch
+aussagekräftige Infografiken.
+
+### \*\*Trendanalyse: Schüler\*innen je 1.000 Einwohner\*\*
+Dieser Plot kombiniert eine lineare Regression mit einem gleitenden
+Mittelwert, um kurzfristige Schwankungen und langfristige Entwicklungen
+der Schülerquote darzustellen.
+Kernaussage im Hinblick auf die Hypothese: Die Grafik zeigt einen leicht
+abnehmenden Trend der Schüler\*innenquote je 1.000 Einwohner im
+dargestellten Zeitraum. Die rote Linie der linearen Regression weist
+einen negativen Steigungskoeffizienten auf, was diesen rückläufigen
+Trend untermauert. Dies unterstützt die Ausgangshypothese, dass die
+Schülerzahlen langsamer wachsen als die Gesamtbevölkerung, da der Anteil
+der Schüler an der Bevölkerung sinkt.
+
+```{r}
+vergleich <- vergleich %>%
+  mutate(
+    schueler_ma = zoo::rollmean(schueler_pro_1000, k = 3, fill = NA, align = "center")
+  )
+modell <- lm(schueler_pro_1000 ~ jahr, data = vergleich)
+
+ggplot(vergleich, aes(x = jahr)) +
+  geom_point(aes(y = schueler_pro_1000), size = 3, color = "darkblue") +
+  geom_smooth(aes(y = schueler_pro_1000), method = "lm", se = TRUE,
+              color = "red", linetype = "dashed", linewidth = 1.1) +
+  geom_line(aes(y = schueler_ma), color = "darkgreen", linewidth = 1.2) +
+  labs(
+    title = "Trendanalyse: Schüler*innen je 1.000 Einwohner in München",
+    subtitle = "Lineare Regression (rot) und gleitender Mittelwert (grün, k=3)",
+    x = "Jahr",
+    y = "Schüler*innen pro 1.000 Einwohner"
+  ) +
+  scale_x_continuous(breaks = unique(vergleich$jahr))
+```
+### \*\*Schüler\*innenquote je 1.000 Einwohner in München (2020–2024)\*\*
+Diese Balkengrafik zeigt die Entwicklung der Schülerquote über die
+Jahre. Die Schülerquote bezeichnet die Anzahl der Schüler\*innen je
+1.000 Einwohner.
+
+**Kernaussage:**\
+Obwohl die absolute Schülerzahl nicht sinkt, nimmt die Schülerquote ab.
+Der Rückgang resultiert aus einem stärkeren Bevölkerungswachstum. Für
+die Schulentwicklungsplanung reicht es daher nicht aus, ausschließlich
+auf absolute Zahlen zu blicken – die Altersstruktur der Bevölkerung ist
+ein entscheidender Faktor.
+
+```{r}
+ggplot(vergleich, aes(x = jahr, y = schueler_pro_1000)) +
+  geom_bar(stat = "identity", fill = "tomato") +
+  geom_text(aes(label = round(schueler_pro_1000, 1)), vjust = -0.3, size = 3, color = "black") +
+  labs(
+    title = "Schüler*innenquote je 1.000 Einwohner in München (2020–2024)",
+    subtitle = "Verhältnis von Schüler*innen zur Gesamtbevölkerung",
+    x = "Jahr",
+    y = "Schüler*innen je 1.000 Einwohner"
+  ) +
+  scale_x_continuous(breaks = unique(vergleich$jahr))
+```
+### \*\*Vergleich der Wachstumsraten: Schüler\*innen vs. Bevölkerung\*\*
+Diese Grafik stellt die jährlichen Wachstumsraten der Schülerzahlen und
+der Gesamtbevölkerung sowie deren Differenz dar.
+
+**Kernaussage:**\
+Die Bevölkerung wächst in jedem betrachteten Jahr schneller als die
+Schülerzahl. Die Differenz der Wachstumsraten ist durchgehend negativ.\
+Dies bestätigt die zentrale These: Die sinkende Schülerquote ist nicht
+auf sinkende Schülerzahlen, sondern auf ein überproportionales
+Bevölkerungswachstum zurückzuführen.
+
+```{r}
+vergleich$wachstum_schueler <- c(NA, diff(vergleich$schueler_gesamt))  
+vergleich$wachstum_einwohner <- c(NA, diff(vergleich$einwohner))  
+vergleich <- vergleich %>%
+  mutate(
+    differenz = wachstum_schueler - wachstum_einwohner
+  )
+vergleich_diff <- vergleich %>%
+  select(jahr, differenz) %>%
+  filter(!is.na(differenz)) %>%
+  mutate(jahr = as.numeric(jahr))  # sicherstellen, dass 'jahr' numerisch ist
+ggplot(vergleich, aes(x = jahr, y = differenz)) +
+  geom_col(aes(fill = differenz > 0), na.rm = TRUE) + # na.rm für erste fehlende Zeile
+  geom_hline(yintercept = 0, linetype = "dashed", color = "darkred") +
+  scale_fill_manual(
+    values = c("TRUE" = "darkgreen", "FALSE" = "tomato"),
+    labels = c("positiv (Schüler > Bevölkerung)", "negativ (Schüler < Bevölkerung)")
+  ) +
+  labs(
+    title = "Differenz der Wachstumsraten: Schülerzahlen minus Bevölkerungswachstum",
+    subtitle = "Negative Werte bedeuten langsameres Schülerwachstum",
+    x = "Jahr",
+    y = "Differenz der Wachstumsraten",
+    fill = "Wachstum Schüler > Bevölkerung"
+  ) +
+  scale_y_continuous(labels = NULL) +  
+  scale_x_continuous(breaks = unique(vergleich$jahr))
+```
+### **Vergleich: Bevölkerung, Schülerzahlen und Schülerquote**
+Diese kombinierte Visualisierung zeigt die Entwicklung von drei
+Variablen im Zeitraum 2020–2024:
+
+-   Absolute Schülerzahl\
+-   Gesamtbevölkerung\
+-   Schülerquote (Schüler je 1.000 Einwohner)
+
+**Kernaussage:**\
+Obwohl die Schülerzahl absolut steigt, sinkt ihr Anteil an der
+Bevölkerung. Die alleinige Betrachtung der absoluten Schülerzahlen kann
+daher zu Fehleinschätzungen führen. Für die Bedarfsplanung ist die
+relative Entwicklung – also die Schülerquote – entscheidend.
+
+```{r}
+vergleich_long2 <- vergleich %>%
+  select(jahr, einwohner, schueler_gesamt, schueler_pro_1000) %>%
+  pivot_longer(cols = -jahr, names_to = "variable", values_to = "wert") %>%
+  mutate(variable = recode(variable,
+                           "einwohner" = "Einwohner",
+                           "schueler_gesamt" = "Schüler gesamt",
+                           "schueler_pro_1000" = "Schüler je 1.000 Einwohner"))
+ggplot(vergleich_long2, aes(x = jahr, y = wert)) +
+  geom_line(color = "steelblue", linewidth = 1.2) +
+  geom_point(color = "darkblue", size = 2.5) +
+  facet_wrap(~variable, scales = "free_y", ncol = 1) + # Individuelle Skalen für jede Variable
+  labs(
+    title = "Vergleich: Bevölkerung, Schülerzahlen und Schülerquote in München",
+    subtitle = "Zeitreihen mit individuellen Skalen (2020-2024)",
+    x = "Jahr",
+    y = "Wert"
+  ) +
+  scale_x_continuous(breaks = unique(vergleich$jahr))
+```
+### 6. Interaktive Visualisierung
+```{r}
+plotly_df <- vergleich %>%
+  pivot_longer(cols = c("einwohner", "schueler_gesamt"), names_to = "Typ", values_to = "Wert")
+plot_ly(plotly_df, x = ~jahr, y = ~Wert, color = ~Typ, type = 'scatter', mode = 'lines+markers') %>%
+  layout(title = "Interaktiver Vergleich: Bevölkerung vs. Schülerzahlen in München",
+         xaxis = list(title = "Jahr"),
+         yaxis = list(title = "Anzahl"),
+         legend = list(title = list(text = "<b>Typ</b>")))
+```
+### 7. Vertiefende Analysen
+#### 7.1 Trendanalyse mit dem Mann-Kendall-Test
+```{r}
+mk_test <- Kendall::MannKendall(vergleich$schueler_pro_1000)
+tidy(mk_test)
+print(mk_test)
+```
+Der berechnete p-Wert beträgt `r round(mk_test$sl, 4)`. Da dieser Wert
+in unserem Fall größer als ein übliches Signifikanzniveau (z.B. 0.05)
+ist, liegt keine statistisch signifikante Evidenz für einen monotonen
+Trend vor.
+Die Richtung des Tests (tau = `r round(mk_test$tau, 2)`) deutet zwar auf
+eine abnehmende Entwicklung hin, diese ist jedoch nicht statistisch
+signifikant für den kurzen betrachteten Zeitraum.
+Dies bedeutet, dass die beobachtete Abnahme auch durch
+Zufallsschwankungen erklärt werden könnte, wenn man streng statistische
+Kriterien anwendet. Für die praktische Interpretation bleibt der\
+sichtbare abnehmende Trend jedoch relevant.
+
+#### 7.2 Lineare Regression: Differenz zwischen Schüler- und Bevölkerungswachstum
+
+```{r}
+modell_diff <- lm(differenz ~ jahr, data = vergleich_diff)
+summary(modell_diff)
+
+ggplot(vergleich_diff, aes(x = jahr, y = differenz)) +
+  geom_point(size = 3, color = "darkblue") +
+  geom_smooth(method = "lm", se = TRUE, color = "red", linetype = "dashed") +
+  labs(
+    title = "Lineare Regression: Differenz der Wachstumsraten",
+    subtitle = "Schülerwachstum minus Bevölkerungswachstum",
+    x = "Jahr",
+    y = "Wachstumsdifferenz"
+  ) +
+  scale_y_continuous(labels = scales::percent_format(accuracy = 0.1)) +
+  scale_x_continuous(breaks = unique(vergleich_diff$jahr)) +
+  theme_minimal()
+```
+**Interpretation:**\
+Das Modell zeigt, dass der Koeffizient für „jahr“ negativ ist (`r round(coef(modell_diff)["jahr"], 4)`), was bedeutet, dass die Differenz der Wachstumsraten über die Jahre abnimmt (Schülerwachstum bleibt hinter Bevölkerungswachstum zurück). Der p-Wert für diesen Koeffizienten (`r round(summary(modell_diff)$coefficients["jahr", "Pr(>|t|)"], 4)`) ist jedoch nicht signifikant für den kurzen Zeitraum. Das unterstreicht die Notwendigkeit, diesen Trend weiter zu beobachten.
+
+### 8. Kontext & Politische Implikationen
+Die demografische Entwicklung in München beeinflusst direkt die Stadtpolitik – besonders im Hinblick auf die Kommunalwahlen 2026. Wie die Bevölkerung wächst, so müssen Ressourcen verteilt und politische Entscheidungen getroffen werden.
+
+**Handlungsempfehlungen für die kommunale Planung:**
+
+- **Schulplanung und Stadtentwicklung:**\
+  Schulplanung sollte die gesamte Altersstruktur berücksichtigen, um eine realistische Infrastrukturplanung zu ermöglichen.
+
+- **Bessere Prognosen:**\
+  Modelle wie Kohorten-Komponenten oder ARIMA liefern genauere Vorhersagen über Geburtenraten, Migration und Sterblichkeit.
+
+- **Investitionen in Infrastruktur:**\
+  Die Stadt muss in Schulbau und Infrastruktur (z.B. Seniorenheime, barrierefreier Wohnraum) investieren.
+
+- **Lehrkräfte gewinnen:**\
+  München muss innovative Strategien entwickeln, um Lehrkräfte zu gewinnen und langfristig zu halten.
+
+- **Ergebnisse kommunizieren:**\
+  Es ist wichtig, die Ergebnisse öffentlich zu teilen und transparent zu machen, warum Investitionen in Bildung und Stadtplanung notwendig sind.
+```{r}
+# Am Ende des R-Markdown-Files sollte der folgende Befehl stehen:
+sessionInfo()
