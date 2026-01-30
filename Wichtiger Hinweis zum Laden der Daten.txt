@@ -1,0 +1,14 @@
+Beim Laden der Daten in R ist es wichtig, sicherzustellen, dass die Daten-Dateien im gleichen Verzeichnis wie der R-Code gespeichert sind. Andernfalls wird R die Dateien nicht finden und der Code wird nicht korrekt ausgeführt.
+
+In deinem R-Markdown-Dokument verwendest du einen Codeblock, um mehrere CSV-Dateien zu laden:
+dateien <- c("Schuler_20_21.csv",
+             "Schuler_21_22.csv",
+             "Schuler_22_23.csv",
+             "Schuler_23_24.csv",
+             "Schuler_24_25.csv")
+liste_schueler <- lapply(dateien, read_csv)
+
+Dieser Code lädt die fünf CSV-Dateien, die in der Liste dateien enthalten sind, und liest sie mit der Funktion read_csv() ein. Damit dies funktioniert, müssen sich die Dateien Schuler_20_21.csv, Schuler_21_22.csv, etc. im gleichen Ordner wie der R-Code befinden, den du ausführst.
+Wenn man den Code auf einem anderen System oder Computer ausführen möchte, muss der Ordneraufbau identisch sein. Das bedeutet, dass der Ordner, der den R-Markdown-Code enthält, auch die CSV-Dateien enthalten muss.
+
+Relative Pfade: Verwende immer relative Pfade wie in diesem Beispiel, um eine höhere Flexibilität zu gewährleisten. So wird der Code auf verschiedenen Systemen funktionieren, ohne dass die Pfade manuell angepasst werden müssen.
